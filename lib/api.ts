@@ -9,6 +9,7 @@ import {
   SocialPlatform,
 } from "./types";
 import { getPublishUserId } from "./campaign-store";
+import { describeConnectionError } from "./connection-errors";
 
 const defaultBase = "http://localhost:5238";
 const defaultSiteUrl = "https://www.cliposts.com";
@@ -211,7 +212,7 @@ export async function listConnections(isAuthenticated: boolean): Promise<MockRes
         platform: platformFromApi(item.platform),
         status: connectionStatusFromApi(item.status),
         accountName: item.accountName,
-        lastError: item.lastError,
+        lastError: describeConnectionError(item.lastError),
         authUrl: item.authUrl,
       })),
     };
@@ -274,7 +275,7 @@ export async function connectPlatform(
         platform: platformFromApi(payload.platform),
         status: connectionStatusFromApi(payload.status),
         accountName: payload.accountName,
-        lastError: payload.lastError,
+        lastError: describeConnectionError(payload.lastError),
         authUrl: payload.authUrl,
       },
     };
@@ -299,7 +300,7 @@ export async function disconnectPlatform(
         platform: platformFromApi(payload.platform),
         status: connectionStatusFromApi(payload.status),
         accountName: payload.accountName,
-        lastError: payload.lastError,
+        lastError: describeConnectionError(payload.lastError),
         authUrl: payload.authUrl,
       },
     };
@@ -354,7 +355,7 @@ export async function selectFacebookPage(
         platform: platformFromApi(payload.platform),
         status: connectionStatusFromApi(payload.status),
         accountName: payload.accountName,
-        lastError: payload.lastError,
+        lastError: describeConnectionError(payload.lastError),
         authUrl: payload.authUrl,
       },
     };

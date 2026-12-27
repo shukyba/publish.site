@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { generateCampaign, listConnections, SIGN_IN_URL, SIGN_UP_URL } from "../lib/api";
 import { refreshPlatformConnections, runPlatformConnect, runPlatformDisconnect } from "../lib/connect-oauth";
-import { loadAuth, loadConnections, saveAuth, saveCampaign, saveConnections } from "../lib/campaign-store";
+import { loadAuth, loadConnections, saveCampaign, saveConnections } from "../lib/campaign-store";
 import { usePublishRouter } from "../lib/use-publish-router";
 import { CampaignSeed, SocialConnection, SocialPlatform } from "../lib/types";
 import { getEnabledSocialPlatforms } from "../lib/social-config";
@@ -211,11 +211,22 @@ export function GeneratorClient() {
   }
 
   function handleSignIn() {
-    setIsAuthenticated(true);
-    saveAuth(true);
-    setShowAuthPrompt(false);
     window.open(SIGN_IN_URL, "_blank", "noopener,noreferrer");
   }
+
+  useEffect(() => {
+    const refresh = () => {
+      const authed = loadAuth();
+      setIsAuthenticated(authed);
+      if (authed) setShowAuthPrompt(false);
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
 
   return (
     <>

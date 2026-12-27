@@ -46,8 +46,7 @@ export function saveCampaign(campaign: GeneratedCampaign | null) {
 
 export function loadAuth(): boolean {
   if (typeof window === "undefined") return false;
-  if (getCookieBackedUserId()) return true;
-  return window.localStorage.getItem(AUTH_KEY) === "1";
+  return Boolean(getCookieBackedUserId());
 }
 
 export function saveAuth(isAuthed: boolean) {

@@ -18,7 +18,6 @@ import {
   loadAuth,
   loadCampaign,
   loadConnections,
-  saveAuth,
   saveCampaign,
   saveConnections,
 } from "../lib/campaign-store";
@@ -188,10 +187,6 @@ export function CampaignClient() {
         setPublishQuota(result.data);
       }
     });
-  }, [isAuthenticated]);
-
-  useEffect(() => {
-    saveAuth(isAuthenticated);
   }, [isAuthenticated]);
 
   useEffect(() => {
