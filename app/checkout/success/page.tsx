@@ -5,7 +5,8 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { getAccountId } from "../../../lib/account";
 import { postSubscriptionClaim } from "../../../lib/cliposts-api";
-import { SIGN_UP_URL } from "../../../lib/api";
+import { getSignUpUrl } from "../../../lib/api";
+import { saveSignUpEmailHint } from "../../../lib/campaign-store";
 import { withMountPath } from "../../../lib/mount-path";
 
 function SuccessContent() {
@@ -36,6 +37,7 @@ function SuccessContent() {
 
         const prep = (await prepRes.json()) as { mode?: string; emailHint?: string | null };
         setEmailHint(prep.emailHint ?? null);
+        saveSignUpEmailHint(prep.emailHint ?? null);
 
         const accountId = getAccountId();
         if (!accountId) {
@@ -87,7 +89,7 @@ function SuccessContent() {
           </p>
         ) : null}
         <div className="checkout-success-actions">
-          <a href={SIGN_UP_URL} className="button">
+          <a href={getSignUpUrl("/?signup=true")} className="button">
             Sign up
           </a>
         </div>

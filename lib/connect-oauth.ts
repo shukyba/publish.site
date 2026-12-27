@@ -78,11 +78,22 @@ async function completeOAuthInPopup(
   platform: SocialPlatform,
   authUrl: string,
   isAuthenticated: boolean,
+  preopenedPopup: Window | null | undefined,
 ): Promise<{ ok: true; connection: SocialConnection } | { ok: false; error: string }> {
   const baselineResult = await listConnections(isAuthenticated);
   const baseline = findPlatformConnection(baselineResult.data, platform);
 
-  const popup = window.open(authUrl, "publish-oauth", "popup,width=560,height=760");
+  // A caller that opened the popup inside a click passes it in (null = the browser blocked it).
+  // Browsers block window.open calls that happen after an await, so the popup must not be opened here.
+  let popup: Window | null;
+  if (preopenedPopup === undefined) {
+    popup = window.open(authUrl, "publish-oauth", "popup,width=560,height=760");
+  } else if (preopenedPopup && !preopenedPopup.closed) {
+    preopenedPopup.location.href = authUrl;
+    popup = preopenedPopup;
+  } else {
+    popup = null;
+  }
   if (!popup) {
     return {
       ok: false,
@@ -140,27 +151,35 @@ async function completeOAuthInPopup(
   });
 }
 
+/**
+ * @param preopenedPopup a popup opened synchronously inside the user's click (see completeOAuthInPopup).
+ *   Pass undefined to let this function open the popup itself.
+ */
 export async function runPlatformConnect(
   platform: SocialPlatform,
   isAuthenticated: boolean,
+  preopenedPopup?: Window | null,
 ): Promise<MockResult<SocialConnection>> {
   const start = await connectPlatform(platform, isAuthenticated);
   if (!start.ok || !start.data) {
+    preopenedPopup?.close();
     return start;
   }
 
   if (start.data.status === "connected") {
+    preopenedPopup?.close();
     return start;
   }
 
   if (start.data.status === "error") {
+    preopenedPopup?.close();
     const error = start.data.lastError ?? "Could not start social connection.";
     void reportClientError({ stage: "connect-start-error", platform, message: error });
     return { ok: false, error };
   }
 
   if (start.data.authUrl) {
-    const oauth = await completeOAuthInPopup(platform, start.data.authUrl, isAuthenticated);
+    const oauth = await completeOAuthInPopup(platform, start.data.authUrl, isAuthenticated, preopenedPopup);
     if (!oauth.ok) {
       void reportClientError({ stage: "connect-popup-failed", platform, message: oauth.error });
       return { ok: false, error: oauth.error };
@@ -170,6 +189,7 @@ export async function runPlatformConnect(
 
   const baselineResult = await listConnections(isAuthenticated);
   const baseline = findPlatformConnection(baselineResult.data, platform);
+  preopenedPopup?.close();
   const polled = await pollUntilConnected(platform, isAuthenticated, null, baseline, Date.now());
   if (!polled.ok) {
     return { ok: false, error: polled.error };

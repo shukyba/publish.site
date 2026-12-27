@@ -5,9 +5,9 @@ import { useEffect, useMemo, useState } from "react";
 import {
   cancelScheduledPost,
   cancelScheduledSchedule,
+  getSignInUrl,
+  getSignUpUrl,
   listScheduledPosts,
-  SIGN_IN_URL,
-  SIGN_UP_URL,
 } from "../../lib/api";
 import { loadAuth } from "../../lib/campaign-store";
 import { formatUtcLocal, parseUtcDate } from "../../lib/datetime";
@@ -205,10 +205,10 @@ export function ScheduledPostsClient() {
             <p>Scheduled posts are available only for signed-in users.</p>
           </div>
           <div className="hero-cta">
-            <a className="button button-primary" href={SIGN_IN_URL}>
+            <a className="button button-primary" href={getSignInUrl("/scheduled-posts")}>
               Sign in
             </a>
-            <a className="button button-secondary" href={SIGN_UP_URL}>
+            <a className="button button-secondary" href={getSignUpUrl("/scheduled-posts")}>
               Sign up
             </a>
           </div>

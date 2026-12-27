@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { generateCampaign, listConnections, SIGN_IN_URL, SIGN_UP_URL } from "../lib/api";
+import { generateCampaign, listConnections } from "../lib/api";
 import { refreshPlatformConnections, runPlatformConnect, runPlatformDisconnect } from "../lib/connect-oauth";
 import { loadAuth, loadConnections, saveCampaign, saveConnections } from "../lib/campaign-store";
 import { usePublishRouter } from "../lib/use-publish-router";
@@ -75,7 +75,20 @@ export function GeneratorClient() {
   const [error, setError] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const [showPlatformModal, setShowPlatformModal] = useState(false);
-  const [showAuthPrompt, setShowAuthPrompt] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Returning from sign-up (?signup=true): confirm the user is signed in, or say what to do next.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("signup") !== "true") return;
+    url.searchParams.delete("signup");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    setNotice(
+      loadAuth()
+        ? "Your account is ready. Generate your campaign, then head to the campaign page to connect and schedule."
+        : "Account created. Generate your campaign, then sign in on the campaign page to connect and schedule.",
+    );
+  }, []);
 
   useEffect(() => {
     void listConnections(isAuthenticated).then((result) => {
@@ -155,10 +168,6 @@ export function GeneratorClient() {
   async function handleConnectSelectedPlatform() {
     if (!selectedConnection) return;
     setModalError(null);
-    if (!isAuthenticated) {
-      setShowAuthPrompt(true);
-      return;
-    }
     setIsConnecting(true);
     setConnectNotice(
       "Complete login and page selection in the popup. This window updates when the connection is ready.",
@@ -192,10 +201,6 @@ export function GeneratorClient() {
 
   async function handleDisconnectPlatform(targetPlatform: SocialPlatform) {
     setModalError(null);
-    if (!isAuthenticated) {
-      setShowAuthPrompt(true);
-      return;
-    }
     setDisconnectingPlatform(targetPlatform);
     const result = await runPlatformDisconnect(targetPlatform, true);
     setDisconnectingPlatform(null);
@@ -210,15 +215,9 @@ export function GeneratorClient() {
     setModalError(null);
   }
 
-  function handleSignIn() {
-    window.open(SIGN_IN_URL, "_blank", "noopener,noreferrer");
-  }
-
   useEffect(() => {
     const refresh = () => {
-      const authed = loadAuth();
-      setIsAuthenticated(authed);
-      if (authed) setShowAuthPrompt(false);
+      setIsAuthenticated(loadAuth());
     };
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
@@ -260,6 +259,7 @@ export function GeneratorClient() {
           </button>
           
         </div>
+        {notice && <p className="flash">{notice}</p>}
         {error && <p className="flash flash-error">{error}</p>}
       </section>
 
@@ -323,8 +323,13 @@ export function GeneratorClient() {
                 );
               })}
             </div>
+            {!isAuthenticated ? (
+              <p className="note">
+                Connecting accounts and scheduling happen on the next page. You&apos;ll sign in once, there.
+              </p>
+            ) : null}
             <div className="modal-actions">
-              {selectedConnection?.status !== "connected" ? (
+              {isAuthenticated && selectedConnection?.status !== "connected" ? (
                 <button
                   className="button button-secondary"
                   type="button"
@@ -352,22 +357,6 @@ export function GeneratorClient() {
         </div>
       )}
 
-      {showAuthPrompt && (
-        <div className="modal-backdrop" onClick={() => setShowAuthPrompt(false)}>
-          <div className="modal" onClick={(event) => event.stopPropagation()}>
-            <h3>Sign in required</h3>
-            <p>Connecting social accounts requires an account.</p>
-            <div className="modal-actions modal-actions-inline">
-              <button className="button button-primary" type="button" onClick={handleSignIn}>
-                Sign in
-              </button>
-              <a className="button button-secondary" href={SIGN_UP_URL} target="_blank" rel="noreferrer">
-                Sign up
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }

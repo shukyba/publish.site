@@ -30,6 +30,19 @@ export const SIGN_IN_URL = buildIamAuthUrl("/sign-in", `${getPublishSiteUrl()}/p
 export const SIGN_UP_URL = buildIamAuthUrl("/sign-up", `${getPublishSiteUrl()}/publish/?signup=true`);
 export const SIGN_OFF_URL = buildIamAuthUrl("/sign-off", `${getPublishSiteUrl()}/publish`);
 
+/**
+ * Sign-in / sign-up links that return the user to a specific page of the publish site.
+ * `returnPath` is relative to the publish mount path, e.g. "/campaign?resume=1".
+ * The page at that path reads `resume=1` and continues any action the user was on.
+ */
+export function getSignInUrl(returnPath: string): string {
+  return buildIamAuthUrl("/sign-in", `${getPublishSiteUrl()}/publish${returnPath}`);
+}
+
+export function getSignUpUrl(returnPath: string): string {
+  return buildIamAuthUrl("/sign-up", `${getPublishSiteUrl()}/publish${returnPath}`);
+}
+
 export function getApiBaseUrl(): string {
   return (process.env.NEXT_PUBLIC_API_BASE_URL ?? defaultBase).replace(/\/$/, "");
 }

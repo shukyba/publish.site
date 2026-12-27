@@ -3,7 +3,15 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { generateCampaign, getPublishQuota, listConnections, PublishQuotaStatus, schedulePosts, SIGN_IN_URL, SIGN_UP_URL } from "../lib/api";
+import {
+  generateCampaign,
+  getPublishQuota,
+  getSignInUrl,
+  getSignUpUrl,
+  listConnections,
+  PublishQuotaStatus,
+  schedulePosts,
+} from "../lib/api";
 import { runPlatformConnect, runPlatformDisconnect } from "../lib/connect-oauth";
 import { usePublishRouter } from "../lib/use-publish-router";
 import { withMountPath } from "../lib/mount-path";
@@ -15,11 +23,15 @@ import {
   socialPlatformToPublishPlatform,
 } from "../lib/publish-plans";
 import {
+  clearPendingResume,
   loadAuth,
   loadCampaign,
   loadConnections,
+  loadSignUpEmailHint,
   saveCampaign,
   saveConnections,
+  savePendingResume,
+  takePendingResume,
 } from "../lib/campaign-store";
 import {
   CampaignSeed,
@@ -35,12 +47,22 @@ import { getEnabledSocialPlatforms } from "../lib/social-config";
 type PendingGuardedAction = {
   type: "connect" | "schedule-selected" | "schedule-all";
   platform?: SocialPlatform;
+  /** For "connect": the schedule the user asked for before being sent to sign in. */
+  then?: "schedule-selected" | "schedule-all";
 };
+
+/** Open the OAuth popup inside a click handler; browsers only allow this synchronously. */
+function openOAuthPopup(): Window | null {
+  return window.open("about:blank", "publish-oauth", "popup,width=560,height=760");
+}
 
 type SchedulePlan = {
   kind: "schedule-selected" | "schedule-all";
   postIds: string[];
 };
+
+/** Where sign-in returns the user: this page, resuming whatever action was pending. */
+const RESUME_RETURN_PATH = "/campaign?resume=1";
 
 const ALL_PLATFORM_OPTIONS: Array<{ value: SocialPlatform; label: string }> = [
   { value: "x", label: "X" },
@@ -91,6 +113,10 @@ export function CampaignClient() {
   const [showConnectPrompt, setShowConnectPrompt] = useState(false);
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const [awaitingSignIn, setAwaitingSignIn] = useState(false);
+  const [signUpEmailHint, setSignUpEmailHint] = useState<string | null>(null);
+  const [resumeOnLoad, setResumeOnLoad] = useState(false);
+  // After sign-in, a connect needs a click to open the popup (browsers block popups without one).
+  const [resumeConnect, setResumeConnect] = useState<PendingGuardedAction | null>(null);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [showPostLimitModal, setShowPostLimitModal] = useState(false);
   const [postLimitMessage, setPostLimitMessage] = useState<string | null>(null);
@@ -112,6 +138,22 @@ export function CampaignClient() {
   const coreIdeaParam = searchParams.get("coreIdea") ?? searchParams.get("seed") ?? "";
   const platformParam = searchParams.get("platform") ?? "";
   const metadataRaw = searchParams.get("metadata") ?? "";
+
+  // Returning from sign-in (?resume=1): drop the flag from the URL and resume once the campaign has loaded.
+  useEffect(() => {
+    setSignUpEmailHint(loadSignUpEmailHint());
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("resume") !== "1") return;
+    url.searchParams.delete("resume");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    if (!loadAuth()) {
+      setNotice("Sign-in not detected yet. Use Sign in to continue.");
+      return;
+    }
+    setIsAuthenticated(true);
+    setShowAuthPrompt(false);
+    setResumeOnLoad(true);
+  }, []);
 
   useEffect(() => {
     const authed = loadAuth();
@@ -232,23 +274,23 @@ export function CampaignClient() {
         return;
       }
       setPendingGuardedAction(action);
+      savePendingResume(action);
       setAwaitingSignIn(false);
       setShowAuthPrompt(true);
     },
     [isAuthenticated],
   );
 
-  const pendingGuardedActionRef = useRef<PendingGuardedAction | null>(null);
   const pendingScheduleAfterConnectRef = useRef<"schedule-selected" | "schedule-all" | null>(null);
-  const showAuthPromptRef = useRef(false);
-  const resumeAfterAuthRef = useRef<(() => Promise<void>) | null>(null);
-  pendingGuardedActionRef.current = pendingGuardedAction;
+  // Read by the focus handler, which is registered once and would otherwise see a stale value.
+  const authModalOpenRef = useRef(false);
+  authModalOpenRef.current = showAuthPrompt;
+  const resumeAfterAuthRef = useRef<((action: PendingGuardedAction) => Promise<void>) | null>(null);
   pendingScheduleAfterConnectRef.current = pendingScheduleAfterConnect;
-  showAuthPromptRef.current = showAuthPrompt;
 
   function handleSignIn() {
     setAwaitingSignIn(true);
-    window.open(SIGN_IN_URL, "_blank", "noopener,noreferrer");
+    window.open(getSignInUrl(RESUME_RETURN_PATH), "_blank", "noopener,noreferrer");
   }
 
   function openConnectionErrorModal(message: string) {
@@ -256,18 +298,22 @@ export function CampaignClient() {
     setShowConnectionErrorModal(true);
   }
 
-  async function handleConnect(targetPlatform: SocialPlatform): Promise<{ success: boolean; message?: string }> {
+  async function handleConnect(
+    targetPlatform: SocialPlatform,
+    popup?: Window | null,
+  ): Promise<{ success: boolean; message?: string }> {
     setBusyConnection(targetPlatform);
     setError(null);
     const existing = connections.find((item) => item.platform === targetPlatform);
     if (!existing) {
+      popup?.close();
       setBusyConnection(null);
       return { success: false, message: "Connection failed." };
     }
 
     upsertConnection({ ...existing, status: "connecting", lastError: undefined });
     setNotice("Complete login and page selection in the popup. This page updates when the connection is ready.");
-    const connected = await runPlatformConnect(existing.platform, true);
+    const connected = await runPlatformConnect(existing.platform, true, popup);
     if (!connected.ok || !connected.data) {
       const message = connected.error ?? "Could not connect account.";
       upsertConnection({
@@ -297,16 +343,17 @@ export function CampaignClient() {
     return { success: false, message };
   }
 
-  async function connectAndReport(targetPlatform: SocialPlatform) {
-    const result = await handleConnect(targetPlatform);
+  async function connectAndReport(targetPlatform: SocialPlatform, popup?: Window | null) {
+    const result = await handleConnect(targetPlatform, popup);
     if (!result.success) {
       openConnectionErrorModal(result.message ?? "Could not connect account.");
     }
     return result;
   }
 
-  async function continuePendingScheduleAfterConnect() {
-    const kind = pendingScheduleAfterConnectRef.current;
+  async function continuePendingScheduleAfterConnect(kindOverride?: "schedule-selected" | "schedule-all") {
+    // Read from the argument when resuming: the ref does not update until the next render.
+    const kind = kindOverride ?? pendingScheduleAfterConnectRef.current;
     if (!kind) return;
     setPendingScheduleAfterConnect(null);
     if (kind === "schedule-selected") {
@@ -500,13 +547,20 @@ export function CampaignClient() {
   async function handleConnectFromPrompt() {
     setShowConnectPrompt(false);
     if (!isAuthenticated) {
-      setPendingGuardedAction({ type: "connect", platform });
+      // Keep the schedule the user asked for, so it runs right after the connect.
+      const action: PendingGuardedAction = {
+        type: "connect",
+        platform,
+        then: pendingScheduleAfterConnectRef.current ?? undefined,
+      };
+      setPendingGuardedAction(action);
+      savePendingResume(action);
       setAwaitingSignIn(false);
       setShowAuthPrompt(true);
       return;
     }
 
-    const result = await connectAndReport(platform);
+    const result = await connectAndReport(platform, openOAuthPopup());
     if (!result.success) {
       setPendingScheduleAfterConnect(null);
       return;
@@ -515,17 +569,23 @@ export function CampaignClient() {
     await continuePendingScheduleAfterConnect();
   }
 
-  resumeAfterAuthRef.current = async () => {
-    const action = pendingGuardedActionRef.current;
-    if (!action) return;
+  // Runs from the "Continue to connect" button, so the popup opens inside a click.
+  async function continueResumedConnect() {
+    const action = resumeConnect;
+    if (!action?.platform) return;
+    setResumeConnect(null);
+    const result = await connectAndReport(action.platform, openOAuthPopup());
+    if (!result.success) {
+      setPendingScheduleAfterConnect(null);
+      return;
+    }
+    await continuePendingScheduleAfterConnect(action.then);
+  }
 
+  resumeAfterAuthRef.current = async (action: PendingGuardedAction) => {
     if (action.type === "connect" && action.platform) {
-      const result = await connectAndReport(action.platform);
-      if (!result.success) {
-        setPendingScheduleAfterConnect(null);
-        return;
-      }
-      await continuePendingScheduleAfterConnect();
+      setResumeConnect(action);
+      setNotice(`Signed in. Click below to finish connecting ${platformTitle(action.platform)}.`);
       return;
     }
 
@@ -539,18 +599,30 @@ export function CampaignClient() {
     }
   };
 
+  // Sign-in opens in a new tab, so this tab picks up the result on focus.
+  // takePendingResume() clears the stored action, so the focus path and the ?resume=1 path cannot both run it.
   useEffect(() => {
     const checkAuthAndResume = () => {
       if (!loadAuth()) return;
 
       setIsAuthenticated(true);
-      if (!showAuthPromptRef.current || !pendingGuardedActionRef.current) return;
+      const action = takePendingResume<PendingGuardedAction>();
+      if (!action) {
+        // Another tab already resumed this action. Close the sign-in modal here so it doesn't wait on a tab that's done.
+        if (authModalOpenRef.current) {
+          setShowAuthPrompt(false);
+          setAwaitingSignIn(false);
+          setPendingGuardedAction(null);
+          setNotice("Signed in.");
+        }
+        return;
+      }
 
       setShowAuthPrompt(false);
       setAwaitingSignIn(false);
       setPendingGuardedAction(null);
       setNotice("Signed in. Continuing where you left off.");
-      void resumeAfterAuthRef.current?.();
+      void resumeAfterAuthRef.current?.(action);
     };
 
     window.addEventListener("focus", checkAuthAndResume);
@@ -560,6 +632,20 @@ export function CampaignClient() {
       document.removeEventListener("visibilitychange", checkAuthAndResume);
     };
   }, []);
+
+  // Full-page return from sign-in: run the pending action once the campaign is loaded.
+  useEffect(() => {
+    if (!resumeOnLoad || isHydrating) return;
+    setResumeOnLoad(false);
+    const action = takePendingResume<PendingGuardedAction>();
+    if (!action) {
+      setNotice("You're signed in. Pick a platform and schedule when you're ready.");
+      return;
+    }
+    setPendingGuardedAction(null);
+    setNotice("Signed in. Continuing where you left off.");
+    void resumeAfterAuthRef.current?.(action);
+  }, [resumeOnLoad, isHydrating]);
 
   const hasCampaign = !!campaign && campaign.posts.length > 0;
 
@@ -620,7 +706,13 @@ export function CampaignClient() {
                   <button
                     className="button button-secondary"
                     type="button"
-                    onClick={() => void connectAndReport(platform)}
+                    onClick={() => {
+                      // Open the popup inside the click (signed-in users only; guests get the sign-in modal).
+                      const popup = isAuthenticated ? openOAuthPopup() : undefined;
+                      void guardedAction({ type: "connect", platform }, async () => {
+                        await connectAndReport(platform, popup);
+                      });
+                    }}
                     disabled={busyConnection === platform || isDisconnecting}
                   >
                     {busyConnection === platform ? "Connecting..." : `Connect ${platformTitle(platform)}`}
@@ -645,9 +737,19 @@ export function CampaignClient() {
               </div>
             </div>
 
-            {(notice || error) && (
+            {(notice || error || resumeConnect) && (
               <div className="campaign-flash">
                 {notice && <p className="flash flash-success">{notice}</p>}
+                {resumeConnect?.platform && (
+                  <button
+                    className="button button-primary"
+                    type="button"
+                    onClick={() => void continueResumedConnect()}
+                    disabled={busyConnection !== null}
+                  >
+                    Continue to connect {platformTitle(resumeConnect.platform)}
+                  </button>
+                )}
                 {error && <p className="flash flash-error">{error}</p>}
               </div>
             )}
@@ -881,20 +983,33 @@ export function CampaignClient() {
             setAwaitingSignIn(false);
             setPendingGuardedAction(null);
             setPendingScheduleAfterConnect(null);
+            clearPendingResume();
           }}
         >
           <div className="modal" onClick={(event) => event.stopPropagation()}>
             <h3>Sign in required</h3>
             <p>
               {awaitingSignIn
-                ? "Complete sign-in in the other tab, then return here. Scheduling will continue automatically once you are signed in."
-                : "Guests can generate and edit campaigns. Connecting and scheduling require sign-in."}
+                ? "Complete sign-in in the other tab, then return here. We'll continue automatically once you're signed in."
+                : pendingGuardedAction?.type === "connect"
+                  ? `Sign in to connect ${platformTitle(pendingGuardedAction.platform ?? platform)}. We'll pick up right where you left off.`
+                  : "Guests can generate and edit campaigns. Connecting and scheduling require sign-in."}
             </p>
+            {signUpEmailHint && !awaitingSignIn ? (
+              <p className="note">
+                Use <strong>{signUpEmailHint}</strong> so your purchase links to your account.
+              </p>
+            ) : null}
             <div className="modal-actions modal-actions-inline">
               <button className="button button-primary" onClick={handleSignIn} type="button">
                 {awaitingSignIn ? "Open sign in again" : "Sign in"}
               </button>
-              <a className="button button-secondary" href={SIGN_UP_URL} target="_blank" rel="noreferrer">
+              <a
+                className="button button-secondary"
+                href={getSignUpUrl(RESUME_RETURN_PATH)}
+                target="_blank"
+                rel="noreferrer"
+              >
                 Sign up
               </a>
             </div>
