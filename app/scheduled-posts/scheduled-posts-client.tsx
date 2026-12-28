@@ -69,6 +69,15 @@ export function ScheduledPostsClient() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [busyBatchKey, setBusyBatchKey] = useState<string | null>(null);
   const [expandedBatches, setExpandedBatches] = useState<Set<string>>(new Set());
+  // Return links depend on the page's own address, which only exists in the browser.
+  // Set them after mount, so the server and the first browser render match.
+  const [signInHref, setSignInHref] = useState("#");
+  const [signUpHref, setSignUpHref] = useState("#");
+
+  useEffect(() => {
+    setSignInHref(getSignInUrl("/scheduled-posts"));
+    setSignUpHref(getSignUpUrl("/scheduled-posts"));
+  }, []);
 
   useEffect(() => {
     const authed = loadAuth();
@@ -205,10 +214,10 @@ export function ScheduledPostsClient() {
             <p>Scheduled posts are available only for signed-in users.</p>
           </div>
           <div className="hero-cta">
-            <a className="button button-primary" href={getSignInUrl("/scheduled-posts")}>
+            <a className="button button-primary" href={signInHref}>
               Sign in
             </a>
-            <a className="button button-secondary" href={getSignUpUrl("/scheduled-posts")}>
+            <a className="button button-secondary" href={signUpHref}>
               Sign up
             </a>
           </div>

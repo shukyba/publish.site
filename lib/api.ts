@@ -9,6 +9,7 @@ import {
   SocialPlatform,
 } from "./types";
 import { getPublishUserId } from "./campaign-store";
+import { MOUNT_PATH } from "./mount-path";
 import { describeConnectionError } from "./connection-errors";
 
 const defaultBase = "http://localhost:5238";
@@ -35,12 +36,19 @@ export const SIGN_OFF_URL = buildIamAuthUrl("/sign-off", `${getPublishSiteUrl()}
  * `returnPath` is relative to the publish mount path, e.g. "/campaign?resume=1".
  * The page at that path reads `resume=1` and continues any action the user was on.
  */
+function getReturnBase(): string {
+  // In the browser, return to the origin the user is on. Drafts live in that origin's local storage,
+  // so returning to another origin (e.g. production while developing on localhost) loses them.
+  if (typeof window !== "undefined") return `${window.location.origin}${MOUNT_PATH}`;
+  return `${getPublishSiteUrl()}${MOUNT_PATH || "/publish"}`;
+}
+
 export function getSignInUrl(returnPath: string): string {
-  return buildIamAuthUrl("/sign-in", `${getPublishSiteUrl()}/publish${returnPath}`);
+  return buildIamAuthUrl("/sign-in", `${getReturnBase()}${returnPath}`);
 }
 
 export function getSignUpUrl(returnPath: string): string {
-  return buildIamAuthUrl("/sign-up", `${getPublishSiteUrl()}/publish${returnPath}`);
+  return buildIamAuthUrl("/sign-up", `${getReturnBase()}${returnPath}`);
 }
 
 export function getApiBaseUrl(): string {
@@ -79,6 +87,7 @@ function publishStatusFromApi(status: string): GeneratedPost["status"] {
   if (value === "failed") return "failed";
   if (value === "queued" || value === "updated") return "scheduled";
   if (value === "publishing") return "publishing";
+  if (value === "canceled" || value === "cancelled") return "canceled";
   return "draft";
 }
 
@@ -472,6 +481,8 @@ export async function listScheduledPosts(isAuthenticated: boolean): Promise<Mock
           ];
         }
 
+        // A canceled batch cancels all of its posts, even if a post still carries an older status.
+        const batchCanceled = item.status.toLowerCase() === "canceled";
         return item.posts.map((post) => ({
           scheduleId: item.scheduleId,
           schedulePostId: post.schedulePostId,
@@ -479,7 +490,7 @@ export async function listScheduledPosts(isAuthenticated: boolean): Promise<Mock
           dayNumber: post.dayNumber,
           messageText: post.messageText ?? "",
           platform: platformFromApi(item.platform),
-          status: publishStatusFromApi(post.status || item.status),
+          status: batchCanceled ? "canceled" : publishStatusFromApi(post.status || item.status),
           publishAtUtc: post.publishAtUtc ?? item.publishAtUtc,
         }));
       }),

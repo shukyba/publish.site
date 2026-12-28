@@ -13,7 +13,8 @@ export type PublishStatus =
   | "scheduled"
   | "publishing"
   | "published"
-  | "failed";
+  | "failed"
+  | "canceled";
 
 export type GeneratedPost = {
   id: string;
